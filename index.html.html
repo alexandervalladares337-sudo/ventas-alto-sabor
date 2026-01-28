@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>POS Express - Gestión de Archivo</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #eceff1; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); width: 900px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        h2 { grid-column: 1 / span 2; text-align: center; color: #2c3e50; margin-top: 0; }
+        
+        .buffer-header { grid-column: 1 / span 2; background: #333; color: #0f0; font-family: monospace; padding: 15px; text-align: center; font-size: 1.5em; border-radius: 8px; min-height: 1.5em; }
+
+        .columna { background: #f8f9fa; padding: 15px; border-radius: 8px; border: 1px solid #dee2e6; }
+        h3 { margin-top: 0; font-size: 1.1em; color: #555; border-bottom: 2px solid #ddd; padding-bottom: 5px; }
+
+        ul { list-style: none; padding: 0; max-height: 350px; overflow-y: auto; }
+        li { padding: 8px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; font-size: 0.9em; }
+        
+        .btn-borrar { background: #ffcdd2; color: #c62828; border: none; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
+        .price-badge { color: #2e7d32; font-weight: bold; }
+
+        /* Estilos del Archivo y Buscador */
+        .archivo-container { margin-top: 30px; width: 900px; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 5px 15px rgba(0,0,0,0.05); }
+        .buscador-bar { background: #e3f2fd; padding: 10px; border-radius: 8px; margin-bottom: 15px; display: flex; align-items: center; gap: 10px; }
+        .buscador-bar input { padding: 8px; border: 1px solid #bbdefb; border-radius: 4px; flex-grow: 1; }
+
+        .dia-archivado { background: #fffde7; border: 1px solid #fff59d; padding: 15px; margin-bottom: 15px; border-radius: 8px; position: relative; }
+        .dia-archivado:hover { background: #fff9c4; }
+        .detalles-dia { font-size: 0.85em; color: #444; margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; border-top: 1px solid #ffe082; padding-top: 10px; }
+        .item-detalle { background: rgba(255,255,255,0.5); padding: 2px 5px; border-radius: 3px; }
+
+        .btn-eliminar-dia { position: absolute; top: 10px; right: 10px; background: #e74c3c; color: white; border: none; border-radius: 50%; width: 25px; height: 25px; cursor: pointer; font-size: 12px; }
+
+        .footer { grid-column: 1 / span 2; display: flex; justify-content: space-between; align-items: center; margin-top: 10px; padding-top: 15px; border-top: 3px solid #eee; }
+        .total { font-size: 2.2em; font-weight: bold; color: #2e7d32; }
+        .btn-cerrar { background: #e67e22; color: white; border: none; padding: 12px 25px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Ventas en Vivo (Lempiras)</h2>
+    <div class="buffer-header" id="buffer">ESPERANDO CÓDIGO...</div>
+
+    <div class="columna">
+        <h3>Ventas del Momento</h3>
+        <ul id="historial-ventas"></ul>
+    </div>
+
+    <div class="columna">
+        <h3>Resumen Hoy</h3>
+        <ul id="resumen-productos"></ul>
+    </div>
+
+    <div class="footer">
+        <div style="font-size: 0.8em; color: #888;">F1: Cerrar Día | Esc: Limpiar código</div>
+        <button class="btn-cerrar" onclick="cerrarDia()">Finalizar y Archivar Día</button>
+        <div class="total">L. <span id="total-monto">0</span></div>
+    </div>
+</div>
+
+<div class="archivo-container">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+        <h3>Archivo Histórico Detallado</h3>
+    </div>
+
+    <div class="buscador-bar">
+        <span>🔍 Buscar fecha:</span>
+        <input type="text" id="inputBusqueda" placeholder="Ejemplo: 26/1/2026 o lunes..." onkeyup="filtrarArchivo()">
+    </div>
+
+    <div id="lista-archivo"></div>
+</div>
+
+<script>
+    const productos = {
+        'hs': { nombre: 'Hamburguesa sola', precio: 100 },
+        'hp': { nombre: 'Hamburguesa con papas', precio: 150 },
+        'hd': { nombre: 'Hamburguesa Doble con papas', precio: 180 },
+        'ap': { nombre: 'Arroz personal', precio: 140 },
+        'am': { nombre: 'Arroz mediano', precio: 260 },
+        'af': { nombre: 'Arroz familiar', precio: 300 },
+        'pc': { nombre: 'Pollo cadera/pierna', precio: 90 },
+        'pm': { nombre: 'Pollo media porcion pechuga', precio: 100 },
+        'pp': { nombre: 'Pollo pechuga', precio: 180 },
+        'a6': { nombre: 'Alitas de 6', precio: 160 },
+        '12': { nombre: 'Alitas de 12', precio: 300 },
+        'ml': { nombre: 'Medio litro', precio: 27 },
+        '2l': { nombre: '2 litros', precio: 70 }
+    };
+
+    let bufferTeclas = "";
+    let conteoHoy = JSON.parse(localStorage.getItem('conteoHoy')) || {};
+    let ventasHoy = JSON.parse(localStorage.getItem('ventasHoy')) || [];
+    let archivoDias = JSON.parse(localStorage.getItem('archivoDias')) || [];
+
+    window.onload = () => {
+        inicializarResumen();
+        actualizarVistas();
+        renderizarArchivo();
+    };
+
+    function inicializarResumen() {
+        const resumenUI = document.getElementById('resumen-productos');
+        resumenUI.innerHTML = "";
+        Object.keys(productos).forEach(id => {
+            const li = document.createElement('li');
+            li.id = `resumen-${id}`;
+            li.innerHTML = `<span>${productos[id].nombre}</span> <div><span class="count-badge" style="background:#2196F3; color:white; padding:2px 8px; border-radius:10px;">0</span></div>`;
+            resumenUI.appendChild(li);
+        });
+    }
+
+    function actualizarVistas() {
+        const historialUI = document.getElementById('historial-ventas');
+        const totalUI = document.getElementById('total-monto');
+        historialUI.innerHTML = "";
+        let total = 0;
+        ventasHoy.forEach((v, index) => {
+            const li = document.createElement('li');
+            li.innerHTML = `<span>${v.nombre} (L. ${v.precio})</span> <button class="btn-borrar" onclick="eliminarVenta(${index})">X</button>`;
+            historialUI.prepend(li);
+            total += v.precio;
+        });
+        totalUI.innerText = total;
+        Object.keys(productos).forEach(id => {
+            const badge = document.querySelector(`#resumen-${id} .count-badge`);
+            if(badge) badge.innerText = conteoHoy[id] || 0;
+        });
+    }
+
+    function registrarVenta(id) {
+        const p = productos[id];
+        conteoHoy[id] = (conteoHoy[id] || 0) + 1;
+        ventasHoy.push({ id: id, nombre: p.nombre, precio: p.precio });
+        localStorage.setItem('conteoHoy', JSON.stringify(conteoHoy));
+        localStorage.setItem('ventasHoy', JSON.stringify(ventasHoy));
+        actualizarVistas();
+    }
+
+    function eliminarVenta(index) {
+        const item = ventasHoy[index];
+        if (conteoHoy[item.id] > 0) conteoHoy[item.id]--;
+        ventasHoy.splice(index, 1);
+        localStorage.setItem('conteoHoy', JSON.stringify(conteoHoy));
+        localStorage.setItem('ventasHoy', JSON.stringify(ventasHoy));
+        actualizarVistas();
+    }
+
+    function cerrarDia() {
+        if (ventasHoy.length === 0) return;
+        if (confirm("¿Finalizar día y guardarlo en el archivo?")) {
+            let total = ventasHoy.reduce((acc, v) => acc + v.precio, 0);
+            archivoDias.push({
+                id_temp: Date.now(), // ID único para poder borrarlo después
+                fecha: new Date().toLocaleString(),
+                total: total,
+                detalle: { ...conteoHoy } 
+            });
+            localStorage.setItem('archivoDias', JSON.stringify(archivoDias));
+            localStorage.removeItem('conteoHoy');
+            localStorage.removeItem('ventasHoy');
+            location.reload();
+        }
+    }
+
+    function renderizarArchivo(filtro = "") {
+        const archivoUI = document.getElementById('lista-archivo');
+        archivoUI.innerHTML = "";
+        
+        const registrosFiltrados = archivoDias.filter(dia => 
+            dia.fecha.toLowerCase().includes(filtro.toLowerCase())
+        );
+
+        if (registrosFiltrados.length === 0) {
+            archivoUI.innerHTML = "<p style='color:#aaa'>No se encontraron registros.</p>";
+            return;
+        }
+
+        registrosFiltrados.slice().reverse().forEach(dia => {
+            const div = document.createElement('div');
+            div.className = 'dia-archivado';
+            
+            let detalleHTML = "";
+            Object.keys(dia.detalle).forEach(id => {
+                if(dia.detalle[id] > 0) {
+                    detalleHTML += `<div class="item-detalle"><b>${dia.detalle[id]}x</b> ${productos[id].nombre}</div>`;
+                }
+            });
+
+            div.innerHTML = `
+                <button class="btn-eliminar-dia" onclick="eliminarDiaArchivado(${dia.id_temp})">✕</button>
+                <div style="display:flex; justify-content:space-between; font-weight:bold; padding-right: 30px;">
+                    <span>📅 ${dia.fecha}</span>
+                    <span style="color:#2e7d32">L. ${dia.total}</span>
+                </div>
+                <div class="detalles-dia">${detalleHTML}</div>
+            `;
+            archivoUI.appendChild(div);
+        });
+    }
+
+    function filtrarArchivo() {
+        const texto = document.getElementById('inputBusqueda').value;
+        renderizarArchivo(texto);
+    }
+
+    function eliminarDiaArchivado(idTemp) {
+        if(confirm("¿Seguro que quieres eliminar este registro de la historia?")) {
+            archivoDias = archivoDias.filter(dia => dia.id_temp !== idTemp);
+            localStorage.setItem('archivoDias', JSON.stringify(archivoDias));
+            renderizarArchivo();
+        }
+    }
+
+    function borrarTodoElArchivo() { 
+        if(confirm("¿Borrar todo el historial?")) { localStorage.removeItem('archivoDias'); location.reload(); } 
+    }
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'F1') { event.preventDefault(); cerrarDia(); return; }
+        if (event.key === 'Escape') { bufferTeclas = ""; document.getElementById('buffer').innerText = "ESPERANDO CÓDIGO..."; return; }
+        const tecla = event.key.toLowerCase();
+        if (tecla.length === 1) {
+            bufferTeclas += tecla;
+            document.getElementById('buffer').innerText = "CÓDIGO: " + bufferTeclas.toUpperCase();
+            if (bufferTeclas.length === 2) {
+                if (productos[bufferTeclas]) registrarVenta(bufferTeclas);
+                else { document.getElementById('buffer').style.color = "red"; }
+                setTimeout(() => { bufferTeclas = ""; document.getElementById('buffer').innerText = "ESPERANDO CÓDIGO..."; document.getElementById('buffer').style.color = "#0f0"; }, 500);
+            }
+        }
+    });
+</script>
+</body>
+</html>
